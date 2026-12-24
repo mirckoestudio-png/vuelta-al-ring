@@ -1680,9 +1680,14 @@ function renderRutina(force){
   $("rtSaved").innerHTML = n ? `<span class="pill ok">${n} series hechas hoy</span>` : "Sin series hechas hoy";
   $("weekList").innerHTML = [1,2,3,4,5,6,0].map(d=>`<div class="${d===new Date().getDay()?"today":""}"><b>${DOW[d].slice(0,3)}</b><span>${WEEK[d].gym?`<strong>${ROUT[WEEK[d].gym].n}</strong><br>`:""}<span class="muted">${esc(WEEK[d].box)}</span></span></div>`).join("");
 }
+/* Ejercicios que también están en Recuperación (ejercicio de acá -> id de allá). Los usa la parte de la portada «2027», al final. */
+const EJ_REC={apump:"tobillos",qset:"cuadriceps-iso",pext:"extension-pasiva",slr:"elevacion-recta",mheel:"deslizamiento-talon",
+  bal:"equilibrio",splank:"plancha-lateral",bwalk:"banda-lateral",calf:"talones",lpcalf:"talones",leg:"prensa",rdl:"peso-muerto",
+  bss:"sentadilla-bulgara",slbox:"sentadilla-una-pierna",ext:"extension-rodilla",hc:"curl-isquios"};
+let puente={}; // cuántas veces está hecho hoy cada uno en Recuperación; vacío fuera de 2027
 function exCard(k,i){
   const e=EX[k], P=plan(rtSel).find(x=>x.k===k)||{s:e.s,r:e.r}, w=docs[wid(rtSel)], sets=(w?.sets?.[k])||[], n=Math.max(P.s, sets.length), one=single(k);
-  const last=lastSets(k,todayIso()), pb=bestBefore(k,todayIso()), sug=suggest(k,P,last);
+  const last=lastSets(k,todayIso()), unido=puente[EJ_REC[k]]!=null, pb=bestBefore(k,todayIso()), sug=suggest(k,P,last);
   const todayBest = Math.max(0,...sets.filter(s=>s&&s.done).map(s=>score(s,k)));
   const isPR = todayBest>0 && pb.best>0 && todayBest>pb.best+1e-9;
   const allDone = sets.filter(s=>s&&s.done).length>=P.s;
@@ -1703,6 +1708,7 @@ function exCard(k,i){
     ${howOpen===k?`<div class="how">${ANIM[k]?`<svg data-anim="${k}" viewBox="0 -8 120 108" role="img" aria-label="Animación: ${esc(e.n)}"></svg>`:`<p class="small muted">Este ejercicio todavía no tiene animación.</p>`}
       <a class="link small" href="https://www.youtube.com/results?search_query=${encodeURIComponent(e.n+" técnica")}" target="_blank" rel="noopener">Ver videos reales en YouTube (necesita internet)</a></div>`:""}
     ${e.note?`<div class="ex-note">${esc(e.note)}</div>`:""}
+    ${unido?`<div class="small muted">Al completarlo también se marca en Recuperación.</div>`:""}
     ${last?`<div class="small muted">Última (${fmtDate(parseIso(last.date))}): ${last.sets.map(s=>fmtSet(s,k)).join(" · ")}${pb.set?` · Mejor: ${fmtSet(pb.set,k)}`:""}</div>`:`<div class="small muted">Primera vez: elige un peso con el que te sobren 2–3 repeticiones.</div>`}
     ${sug?`<div class="sug">Hoy prueba <b>${fmtKg(sug.kg)} kg × ${esc(P.r)}</b> <span class="muted">· ${esc(sug.why)}</span></div>`:""}
     <div class="set-head ${one?"t":""}"><span>#</span>${e.time?"<span>segundos</span>":e.bw?"<span>repeticiones</span>":"<span>kg</span><span>reps</span>"}<span>hecha</span></div>
@@ -2468,6 +2474,44 @@ document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==
 (async()=>{
   const embed = await (window.claude?.use?.("embed") ?? Promise.resolve(null)).catch(()=>null);
   if(!embed?.emit) return;
+  /* Marcar una sola vez. Se compara lo hecho acá, lo hecho en Recuperación y lo último en que coincidieron
+     (doc "puente"): la app que cambió desde entonces manda.
+     - Sin peso: va en los dos sentidos.
+     - Con peso: solo de acá para allá, porque acá se anotan los kilos. */
+  const pedidos={}; // lo que Recuperación tiene que marcar o desmarcar: {id:[hecho, número]}
+  function unir(){
+    const inp=embed.input?.(), hoy=todayIso();
+    if(!dataOk) return;
+    if(!inp || inp.fecha!==hoy || !inp.hechos || typeof inp.hechos!=="object"){ for(const e in pedidos) delete pedidos[e]; return; }
+    const primera=!Object.keys(puente).length;
+    puente=inp.hechos;
+    if(primera && Object.keys(puente).length) renderRutina(false);
+    const d=new Date().getDay(), ruts=[WEEK[d].gym, ROUT.CASA.days[d]&&"CASA"].filter(Boolean), donde={};
+    ruts.forEach(r=>plan(r).forEach(x=>{ const e=EJ_REC[x.k]; if(e) (donde[e]=donde[e]||[]).push({r,k:x.k,s:x.s}); }));
+    const L=docs.puente?.date===hoy ? {...docs.puente.l} : {}, antes=JSON.stringify(L);
+    for(const e in donde){
+      const c=puente[e];
+      if(typeof c!=="number"){ delete pedidos[e]; continue; } // hoy no toca en Recuperación
+      const alla=c>0, aca=donde[e].some(x=>(docs[wid(x.r)]?.sets?.[x.k]||[]).filter(s=>s&&s.done).length>=x.s);
+      if(pedidos[e]){ if(pedidos[e][0]!==alla) continue; L[e]=alla; delete pedidos[e]; }
+      const base=!!L[e];
+      if(aca===alla){ if(base!==aca) L[e]=aca; }
+      else if(aca!==base){
+        if(!aca && c>1){ marcar(donde[e],true); toast("En Recuperación está hecho "+c+" veces: desmárcalo allá."); }
+        else pedidos[e]=[aca,Date.now()];
+      }
+      else if(donde[e].every(x=>single(x.k))){ marcar(donde[e],alla); L[e]=alla; }
+    }
+    if(JSON.stringify(L)!==antes) saveDoc("puente",{kind:"puente",date:hoy,l:L},0);
+  }
+  function marcar(lista,hecho){
+    lista.forEach(({r,k,s})=>{
+      const w=wkGet(r), sets=w.sets[k]=w.sets[k]||[], ant=lastSets(k,todayIso());
+      while(sets.length<s) sets.push({});
+      sets.forEach((x,j)=>{ if(hecho && !(x.reps>0)) x.reps=ant?.sets[j]?.reps||parseInt(EX[k].r)||1; x.done=hecho; });
+      saveDoc(wid(r),w,0);
+    });
+  }
   function resumen(){
     if(!dataOk) return null;
     const now=new Date(), d=now.getDay(), nm=now.getHours()*60+now.getMinutes(), w=WEEK[d], casa=ROUT.CASA.days[d];
@@ -2480,7 +2524,7 @@ document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==
       titulo: w.gym ? ROUT[w.gym].n+(casa?" + en casa":"") : casa ? ROUT.CASA.n : w.box,
       detalle: rl==="red" ? "Hoy estás en rojo: solo movilidad y suave" : rl==="yellow" ? "Hoy estás en amarillo: plan suave" : w.box,
       ahora: cur ? `Ahora: ${cur.t}, hasta las ${cur.e}` : nx ? `${nx.s} · ${nx.t}` : "",
-      progreso: tot ? n/tot : null, cuenta: tot ? `${n} de ${tot} series` : "" };
+      progreso: tot ? n/tot : null, cuenta: tot ? `${n} de ${tot} series` : "", pedidos };
   }
   /** Manda un aviso cuando algo cambia, y uno cada 15 s aunque no cambie. */
   let ultimo = '', vuelta = 0;
@@ -2492,7 +2536,7 @@ document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==
     ultimo = t;
     Promise.resolve(embed.emit(r)).catch(() => { ultimo = ''; });
   }
-  setInterval(()=>enviar(++vuelta%15===0),1000);
+  setInterval(()=>{ try{ unir(); }catch(e){ console.error(e); } enviar(++vuelta%15===0); },500);
   document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") enviar(true); });
 })();
 })();
