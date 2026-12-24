@@ -1033,7 +1033,7 @@ const GUIDED = [
 ];
 
 /* ================= STORE ================= */
-let docs = {};
+let docs = {}, dataOk = false; // dataOk: la cuenta ya confirmó los datos
 const store = {mode:"pending", col:null}; // pending → "db" (account) or "local" (no account)
 function loadLocal(){
   try{ docs = JSON.parse(localStorage.getItem("var-docs")||"{}") || {}; }catch(e){ docs={}; }
@@ -2442,7 +2442,7 @@ async function initStore(){
   const timer=setTimeout(()=>setNote("No se puede conectar con tu registro todavía. Lo que anotes se guarda en el celular y se sube después."),10000);
   store.col.onSnapshot(snap=>{
     const next={}; snap.docs.forEach(d=>{ next[d.id]=d.data(); });
-    if(!snap.metadata.fromCache){ clearTimeout(timer); setNote("Registro privado: solo tú lo ves, en cualquier dispositivo."); try{ localStorage.setItem(CACHE,JSON.stringify(next)); }catch(e){} }
+    if(!snap.metadata.fromCache){ dataOk=true; clearTimeout(timer); setNote("Registro privado: solo tú lo ves, en cualquier dispositivo."); try{ localStorage.setItem(CACHE,JSON.stringify(next)); }catch(e){} }
     docs=overlay(next);
     scheduleRender();
   }, ()=>{ clearTimeout(timer); setNote("Se perdió la conexión con tu registro. Lo que anotes se guarda en el celular; recarga con internet para volver a sincronizar."); });
@@ -2450,6 +2450,51 @@ async function initStore(){
 renderHeader(); readCfg(); resetForm(); renderAll();
 const h0=location.hash.slice(1); show(TABS.includes(h0)?h0:"hoy");
 initStore();
+
+/* ================= CAMBIO DE DÍA ================= */
+let diaVisto = todayIso();
+function revisarDia(){
+  const h=todayIso(); if(h===diaVisto) return;
+  if(T.running) return; // no cortar un timer en marcha: se revisa de nuevo al rato
+  if(stageOf(new Date())?.k!==STAGE){ location.reload(); return; } // otra etapa cambia todo el plan
+  diaVisto=h; warmV=null; hrSel=new Date().getDay(); hrEdit=null; rtSel=WEEK[hrSel].gym||"PA";
+  renderHeader(); resetForm(); renderAll();
+}
+setInterval(revisarDia,15000);
+document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") revisarDia(); });
+
+/* ================= PORTADA «2027» =================
+   Si la app está abierta dentro de 2027, le avisa de lo que toca hoy. */
+(async()=>{
+  const embed = await (window.claude?.use?.("embed") ?? Promise.resolve(null)).catch(()=>null);
+  if(!embed?.emit) return;
+  function resumen(){
+    if(!dataOk) return null;
+    const now=new Date(), d=now.getDay(), nm=now.getHours()*60+now.getMinutes(), w=WEEK[d], casa=ROUT.CASA.days[d];
+    const ruts=[w.gym, casa&&"CASA"].filter(Boolean);
+    let n=0, tot=0;
+    ruts.forEach(r=>{ const t=plan(r).reduce((s,x)=>s+x.s,0), wd=docs[wid(r)]; tot+=t; n+=Math.min(t, wd?doneSets(wd):0); });
+    const L=hrDay(d).map(e=>({...e,a:hrMin(e.s),b:hrMin(e.e)})).sort((x,y)=>x.a-y.a);
+    const cur=L.filter(e=>e.a<=nm&&nm<e.b).pop(), nx=L.find(e=>e.a>nm), rl=readiness().level;
+    return { fecha:todayIso(),
+      titulo: w.gym ? ROUT[w.gym].n+(casa?" + en casa":"") : casa ? ROUT.CASA.n : w.box,
+      detalle: rl==="red" ? "Hoy estás en rojo: solo movilidad y suave" : rl==="yellow" ? "Hoy estás en amarillo: plan suave" : w.box,
+      ahora: cur ? `Ahora: ${cur.t}, hasta las ${cur.e}` : nx ? `${nx.s} · ${nx.t}` : "",
+      progreso: tot ? n/tot : null, cuenta: tot ? `${n} de ${tot} series` : "" };
+  }
+  /** Manda un aviso cuando algo cambia, y uno cada 15 s aunque no cambie. */
+  let ultimo = '', vuelta = 0;
+  function enviar(siempre) {
+    let r = null;
+    try { r = resumen(); } catch (e) { return; }
+    const t = JSON.stringify(r);
+    if (!r || (!siempre && t === ultimo)) return;
+    ultimo = t;
+    Promise.resolve(embed.emit(r)).catch(() => { ultimo = ''; });
+  }
+  setInterval(()=>enviar(++vuelta%15===0),1000);
+  document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") enviar(true); });
+})();
 })();
 </script>
 
