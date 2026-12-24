@@ -2512,6 +2512,26 @@ document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==
       saveDoc(wid(r),w,0);
     });
   }
+  /* La agenda de 2027 sale de Horarios. "hecho": sí o no, o null si acá no se anota (fisio, trabajo, dormir). */
+  function agenda(d){
+    const w=WEEK[d], md=docs["m-"+todayIso()], completa=r=>{ const s=docs[wid(r)]?.sets||{}, pl=plan(r); return pl.length>0 && pl.every(x=>(s[x.k]||[]).filter(y=>y&&y.done).length>=x.s); };
+    const enCasa=plan("CASA").map(x=>puente[EJ_REC[x.k]]).filter(n=>typeof n==="number");
+    return hrDay(d).map(e=>{
+      const comida=e.c==="food" && MEALS.find(m=>e.t.toLowerCase().startsWith(m.n.toLowerCase().split(" ")[0]));
+      const hecho = comida ? slotDone(md,comida.k)
+        : e.c==="gym" && w.gym ? completa(w.gym)
+        : e.c==="casa" ? (/2ª/.test(e.t) ? enCasa.length>0 && enCasa.every(n=>n>=2) : completa("CASA"))
+        : e.c==="box" ? sessions().some(x=>x.date===todayIso()) : null;
+      return {s:e.s,e:e.e,t:e.t,c:e.c,hecho};
+    }).sort((a,b)=>hrMin(a.s)-hrMin(b.s));
+  }
+  let idaVista=0; // al tocar algo en la agenda de 2027, abrir la pestaña que corresponde
+  function ir(){
+    const v=embed.input?.()?.ir; if(!v || v.n===idaVista || !TABS.includes(v.tab)) return;
+    idaVista=v.n; if(Date.now()-v.n>10000) return;
+    if(v.tab==="rutina"){ const g=WEEK[new Date().getDay()].gym; rtSel = v.c==="gym"&&g ? g : "CASA"; }
+    show(v.tab);
+  }
   function resumen(){
     if(!dataOk) return null;
     const now=new Date(), d=now.getDay(), nm=now.getHours()*60+now.getMinutes(), w=WEEK[d], casa=ROUT.CASA.days[d];
@@ -2524,7 +2544,7 @@ document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==
       titulo: w.gym ? ROUT[w.gym].n+(casa?" + en casa":"") : casa ? ROUT.CASA.n : w.box,
       detalle: rl==="red" ? "Hoy estás en rojo: solo movilidad y suave" : rl==="yellow" ? "Hoy estás en amarillo: plan suave" : w.box,
       ahora: cur ? `Ahora: ${cur.t}, hasta las ${cur.e}` : nx ? `${nx.s} · ${nx.t}` : "",
-      progreso: tot ? n/tot : null, cuenta: tot ? `${n} de ${tot} series` : "", pedidos };
+      progreso: tot ? n/tot : null, cuenta: tot ? `${n} de ${tot} series` : "", pedidos, agenda: agenda(d) };
   }
   /** Manda un aviso cuando algo cambia, y uno cada 15 s aunque no cambie. */
   let ultimo = '', vuelta = 0;
@@ -2536,7 +2556,7 @@ document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==
     ultimo = t;
     Promise.resolve(embed.emit(r)).catch(() => { ultimo = ''; });
   }
-  setInterval(()=>{ try{ unir(); }catch(e){ console.error(e); } enviar(++vuelta%15===0); },500);
+  setInterval(()=>{ try{ ir(); unir(); }catch(e){ console.error(e); } enviar(++vuelta%15===0); },500);
   document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") enviar(true); });
 })();
 })();
